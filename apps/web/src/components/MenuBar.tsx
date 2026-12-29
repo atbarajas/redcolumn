@@ -1,28 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { msg, msgc } from '@nb/i18n';
+import { msg } from '@nb/i18n';
 import type { Command } from '../commands/appCommands';
 import { shortcutLabel } from '../commands/shortcuts';
 import { desktop, type UpdateState } from '../desktop/host';
 import { isStandalone } from '../offline/install';
-import type { Tool } from '../markup/MarkupTools';
 import { MEASURE_TOOLS } from './ToolBar';
+import { menuEntries, menus, type MenuContext, type MenuEntry, type MenuId } from './menuModel';
 import { MenuSearch } from './MenuSearch';
 import { createPortal } from 'react-dom';
 import { MENUBAR_SLOT_ID, useSearchSlot } from './menubarSlot';
 import { settings, useSettings } from '../settings/settings';
 import type { PrefEntry } from './PreferencesDialog';
-
-/**
- * Tools › Markup, in groups. Left out because the menus list them elsewhere: Stamp, File
- * Attachment, Hyperlink, Eraser, Redaction and Snapshot. Select and Lasso are not markups.
- */
-const markupGroups = (): { label: string; tools: Tool[] }[] => [
-  { label: msg('Lines & Shapes'), tools: ['line', 'arrow', 'dimension', 'polyline', 'arc', 'ellipticalArc', 'rect', 'ellipse', 'polygon', 'cloud', 'polygonCloud', 'cloudPlus'] },
-  { label: msg('Freehand'), tools: ['pen', 'highlighter'] },
-  { label: msg('Text Markup'), tools: ['textHighlight', 'underline', 'strikeout', 'squiggly', 'replaceText'] },
-  { label: msg('Text & Notes'), tools: ['text', 'callout', 'typewriter', 'flagLabel', 'note'] },
-  { label: msg('Other'), tools: ['image', 'legend', 'table', 'space'] },
-];
 
 import type { BottomTab, LeftTab } from '../workspace/panels';
 export type { BottomTab, LeftTab } from '../workspace/panels';
@@ -98,19 +86,6 @@ export interface MenuBarProps {
     openSetting: (setting: PrefEntry) => void;
   };
 }
-
-type MenuId = 'file' | 'edit' | 'view' | 'document' | 'batch' | 'tools' | 'window' | 'help';
-
-const menus = (): { id: MenuId; label: string }[] => [
-  { id: 'file', label: msg('File') },
-  { id: 'edit', label: msg('Edit') },
-  { id: 'view', label: msg('View') },
-  { id: 'document', label: msg('Document') },
-  { id: 'batch', label: msg('Bulk') },
-  { id: 'tools', label: msg('Tools') },
-  { id: 'window', label: msg('Window') },
-  { id: 'help', label: msg('Help') },
-];
 
 function Item({
   label,
@@ -308,469 +283,34 @@ export function MenuBar({ quickAccess, commands, author, onAuthorChange, recents
     return <Item label={label ?? c.label} shortcut={shortcutLabel(id)} checked={c.checked} disabled={!c.enabled} onClick={run(c.run)} />;
   };
 
-  const menu = (id: MenuId): ReactNode => {
-    switch (id) {
-      case 'file':
-        return (
-          <>
-            <Cmd id="file.about" />
-            <Cmd id="file.preferences" />
-            <Submenu label={msg('Profiles')}>
-              {profiles.map((p) => (
-                <Item key={p.id} label={p.name} checked={p.id === activeProfileId} onClick={run(() => on.switchProfile(p.id))} />
-              ))}
-              <Sep />
-              <Cmd id="file.manageProfiles" />
+  const context: MenuContext = { commands, recents, profiles, activeProfileId, stamps, measureTools: MEASURE_TOOLS.map((t) => t.tool), inDesktop: !!desktop(), on };
+
+  const entries = (list: MenuEntry[]): ReactNode =>
+    list.map((e, i) => {
+      switch (e.type) {
+        case 'separator':
+          return <Sep key={i} />;
+        case 'command':
+          return <Cmd key={i} id={e.id} label={e.label} />;
+        case 'action':
+          return <Item key={e.key} label={e.label} checked={e.checked} disabled={e.disabled} onClick={e.run && run(e.run)} />;
+        case 'submenu':
+          return (
+            <Submenu key={i} label={e.label}>
+              {entries(e.items)}
             </Submenu>
-            <Cmd id="file.shortcuts" />
-            <Cmd id="file.migrateRevu" />
-            {desktop() && <Cmd id="server.join" />}
-            <Sep />
-            <Cmd id="file.newPdf" />
-            <Cmd id="file.newFromTemplate" />
-            <Cmd id="file.open" />
-            <Submenu label={msg('Open Recent')}>
-              {recents.length === 0 ? (
-                <Item label={msg('No recent files')} disabled />
-              ) : (
-                <>
-                  {recents.map((f) => <Item key={f.id} label={f.name} onClick={run(() => on.openRecent(f.id))} />)}
-                  {on.clearRecents && (
-                    <>
-                      <Sep />
-                      <Item label={msg('Clear Recent Files')} onClick={run(() => on.clearRecents?.())} />
-                    </>
-                  )}
-                </>
-              )}
-            </Submenu>
-            <Submenu label={msg('Create')}>
-              <Cmd id="file.newPdf" label={msg('Blank PDF…')} />
-              <Cmd id="file.fromCamera" />
-            </Submenu>
-            <Cmd id="file.combine" />
-            <Cmd id="file.stapler" />
-            <Sep />
-            <Cmd id="file.close" />
-            <Cmd id="file.closeAll" />
-            <Cmd id="file.save" />
-            <Cmd id="file.saveAs" />
-            <Cmd id="file.saveAll" />
-            <Cmd id="file.revert" />
-            <Sep />
-            <Cmd id="file.publish" />
-            <Cmd id="file.share" />
-            <Submenu label={msg('Export')}>
-              <Cmd id="file.save" label={msg('PDF with markups')} />
-              <Cmd id="file.exportImages" />
-              <Cmd id="file.exportCsv" label={msg('Markups CSV')} />
-              <Cmd id="file.exportXlsx" label={msg('Markups for Excel')} />
-              <Cmd id="file.exportRegister" label={msg('Comment Register…')} />
-              <Cmd id="file.registerTemplates" />
-              <Cmd id="file.exportXfdf" />
-              <Cmd id="file.exportFdf" />
-              <Cmd id="file.exportBax" />
-              <Cmd id="file.exportSummary" />
-            </Submenu>
-            <Submenu label={msg('Import')}>
-              <Cmd id="file.importXfdf" label={msg('Markups from XFDF…')} />
-              <Cmd id="file.importFdf" label={msg('Markups from FDF…')} />
-              <Cmd id="file.importBax" label={msg('Markups from Bluebeam BAX…')} />
-              <Cmd id="file.importPdfMarkups" label={msg('Markups from Another PDF…')} />
-              <Cmd id="file.importXlsx" label={msg('Markups from Excel…')} />
-            </Submenu>
-            <Cmd id="file.print" />
-          </>
-        );
-      case 'edit':
-        return (
-          <>
-            <Cmd id="edit.undo" />
-            <Cmd id="edit.redo" />
-            <Cmd id="edit.undoHistory" />
-            <Sep />
-            <Cmd id="edit.cut" />
-            <Cmd id="edit.copy" />
-            <Cmd id="edit.paste" />
-            <Cmd id="edit.pasteInPlace" />
-            <Cmd id="edit.offset" />
-            <Cmd id="edit.multiply" />
-            <Submenu label={msg('Modify')}>
-              <Cmd id="edit.move" />
-              <Cmd id="edit.copyBase" />
-              <Cmd id="edit.offset" />
-              <Cmd id="edit.trim" />
-              <Cmd id="edit.extend" />
-              <Cmd id="edit.break" />
-              <Cmd id="edit.lengthen" />
-              <Cmd id="edit.fillet" />
-              <Cmd id="edit.chamfer" />
-              <Cmd id="edit.join" />
-              <Cmd id="edit.explode" />
-              <Cmd id="edit.reverse" />
-              <Cmd id="edit.toCloud" />
-              <Sep />
-              <Cmd id="edit.mirror" />
-              <Cmd id="edit.rotate" />
-              <Cmd id="edit.scale" />
-              <Cmd id="edit.alignPoints" />
-              <Cmd id="edit.stretch" />
-              <Cmd id="edit.scaleToLength" />
-              <Cmd id="edit.createViewport" />
-              <Sep />
-              <Cmd id="edit.cropImage" />
-              <Cmd id="edit.resetCrop" />
-              <Cmd id="edit.adjustImage" />
-              <Cmd id="edit.pictureColours" />
-              <Sep />
-              <Cmd id="edit.arrayPolar" />
-              <Cmd id="edit.arrayPath" />
-              <Cmd id="edit.divide" />
-            </Submenu>
-            <Cmd id="edit.hide" />
-            <Cmd id="edit.showHidden" />
-            <Cmd id="edit.delete" />
-            <Sep />
-            <Cmd id="tool.pan" />
-            <Cmd id="tool.select" label={msg('Select')} />
-            <Cmd id="edit.selectAll" />
-            <Cmd id="edit.selectSimilar" />
-            <Cmd id="tool.lasso" />
-            <Cmd id="tool.snapshot" />
-            <Cmd id="edit.formatPainter" />
-            <Cmd id="edit.scaleToLength" />
-            <Cmd id="edit.createViewport" />
-            <Cmd id="edit.group" />
-            <Cmd id="edit.ungroup" />
-            <Cmd id="edit.lock" />
-            <Cmd id="edit.find" />
-            <Submenu label={msg('PDF Content')}>
-              <Cmd id="edit.selectText" />
-              <Cmd id="edit.eraseContent" />
-              <Cmd id="tools.bulkRedact" />
-              <Cmd id="edit.cutContent" />
-              <Cmd id="edit.editText" />
-            </Submenu>
-            <Cmd id="edit.checkSpelling" />
-            <Sep />
-            <label className="menu-field" title={msg('Name recorded on your markups')}>
+          );
+        case 'author':
+          return (
+            <label key={i} className="menu-field" title={msg('Name recorded on your markups')}>
               {msg('Author')}
-              <input value={author} onChange={(e) => onAuthorChange(e.target.value)} onClick={(e) => e.stopPropagation()} />
+              <input value={author} onChange={(ev) => onAuthorChange(ev.target.value)} onClick={(ev) => ev.stopPropagation()} />
             </label>
-          </>
-        );
-      case 'view':
-        return (
-          <>
-            <Cmd id="view.fitPage" />
-            <Cmd id="view.fitWidth" />
-            <Cmd id="view.actualSize" />
-            <Cmd id="view.zoomIn" />
-            <Cmd id="view.zoomOut" />
-            <Sep />
-            <Cmd id="view.singlePage" />
-            <Cmd id="view.continuous" />
-            <Cmd id="view.sideBySide" />
-            <Cmd id="view.continuousSideBySide" />
-            <Cmd id="view.coverPage" />
-            <Submenu label={msg('Rotate View')}>
-              <Cmd id="view.rotateClockwise" label={msg('Clockwise')} />
-              <Cmd id="view.rotateCounterclockwise" label={msg('Counterclockwise')} />
-            </Submenu>
-            <Sep />
-            <Cmd id="view.split" />
-            <Cmd id="view.splitHorizontal" />
-            <Cmd id="view.splitSame" />
-            <Cmd id="view.newWindow" />
-            <Cmd id="view.switchPanes" label={msgc('verb: swap the two panes', 'Switch')} />
-            <Cmd id="view.balance" label={msgc('verb: make the two panes equal', 'Balance')} />
-            <Cmd id="view.unsplit" />
-            <Cmd id="view.stitched" />
-            <Cmd id="view.syncDocument" />
-            <Cmd id="view.syncPage" />
-            <Sep />
-            <Cmd id="view.rulers" />
-            <Cmd id="view.crosshair" />
-            <Cmd id="view.grid" />
-            <Cmd id="view.snapGrid" />
-            <Cmd id="view.snapContent" />
-            <Cmd id="view.snapMarkup" />
-            <Cmd id="view.polarTracking" />
-            <Cmd id="view.objectSnapTracking" />
-            <Cmd id="view.showLinks" />
-            <Cmd id="document.teachMark" />
-            <Sep />
-            <Cmd id="view.darkPages" />
-            <Cmd id="view.dimmer" />
-            <Cmd id="view.replyIndicators" />
-            <Cmd id="view.thinLines" />
-            <Cmd id="view.keepView" />
-            <Cmd id="view.magnifier" />
-            <Cmd id="view.fullScreen" />
-            <Submenu label={msg('Navigation Tools')}>
-              <Cmd id="tool.pan" />
-              <Cmd id="tool.zoomBox" />
-              <Cmd id="tool.dynamicZoom" />
-            </Submenu>
-            <Sep />
-            <Cmd id="view.back" label={msg('Back')} />
-            <Cmd id="view.forward" label={msg('Forward')} />
-          </>
-        );
-      case 'document':
-        return (
-          <>
-            <Cmd id="document.properties" />
-            <Cmd id="document.addBookmark" />
-            <Cmd id="document.pageSetup" />
-            <Cmd id="document.rotatePages" label={msg('Rotate Pages…')} />
-            <Cmd id="document.rotateCounterclockwise" label={msg('Rotate Counterclockwise')} />
-            <Submenu label={msg('Insert')}>
-              <Cmd id="document.insertPages" label={msg('Pages from PDF…')} />
-              <Cmd id="document.bulkInsertPages" label={msg('Bulk Insert PDFs…')} />
-              <Cmd id="document.insertBlank" label={msg('Blank Pages…')} />
-            </Submenu>
-            <Cmd id="document.extractPages" />
-            <Cmd id="document.splitDocument" />
-            <Cmd id="document.replacePages" />
-            <Cmd id="document.deletePages" />
-            <Cmd id="document.cropPages" />
-            <Cmd id="document.numberPages" />
-            <Submenu label={msg('Page Labels')}>
-              <Cmd id="document.labelRegions" label={msg('From Page Region…')} />
-              <Cmd id="document.thumbnails" label={msg('Edit in Thumbnails…')} />
-            </Submenu>
-            <Cmd id="document.scaleRegions" label={msg('Bulk Apply Page Scale…')} />
-            <Cmd id="document.scaleReview" />
-            <Cmd id="document.drawingStandards" />
-            <Cmd id="document.headerFooter" />
-            <Cmd id="tools.bulkRedact" />
-            <Cmd id="document.security" />
-            <Sep />
-            <Cmd id="document.compare" />
-            <Cmd id="document.semanticCompare" />
-            <Cmd id="document.overlay" />
-            <Cmd id="document.slipSheet" />
-            <Cmd id="document.revisions" />
-            <Cmd id="document.closeOut" />
-            <Cmd id="document.stitching" />
-            <Cmd id="document.geospatial" />
-            <Cmd id="document.stitchToPage" />
-            <Cmd id="document.applyStitching" />
-            <Cmd id="document.convertDrawingAgain" />
-            <Cmd id="document.ocr" />
-            <Cmd id="document.colour" />
-            <Sep />
-            <Cmd id="document.reduceSize" />
-            <Cmd id="document.repair" />
-            <Cmd id="document.pdfa" />
-            <Cmd id="document.flatten" />
-            <Cmd id="document.unflatten" />
-          </>
-        );
-      case 'batch':
-        return (
-          <>
-            <Cmd id="file.combine" label={msg('Combine PDFs…')} />
-            <Cmd id="document.slipSheet" />
-            <Cmd id="batch.link" />
-            <Cmd id="document.compare" />
-            <Cmd id="document.overlay" />
-            <Sep />
-            <Cmd id="batch.flatten" />
-            <Cmd id="batch.unflatten" />
-            <Cmd id="batch.ocr" />
-            <Cmd id="batch.reduce" />
-            <Cmd id="batch.repair" />
-            <Cmd id="batch.colour" />
-            <Cmd id="batch.headerFooter" />
-            <Cmd id="batch.removeHeaderFooter" />
-            <Cmd id="tools.bulkRedact" />
-            <Cmd id="batch.stamp" />
-            <Sep />
-            <Cmd id="batch.crop" />
-            <Cmd id="batch.pageSetup" />
-            <Cmd id="batch.split" />
-            <Cmd id="batch.pageLabels" />
-            <Sep />
-            <Cmd id="batch.sign" />
-            <Sep />
-            <Cmd id="batch.summary" />
-            <Cmd id="batch.print" />
-            <Cmd id="batch.download" />
-            <Sep />
-            <Cmd id="batch.script" />
-            <Cmd id="batch.sequences" />
-          </>
-        );
-      case 'tools':
-        return (
-          <>
-            <Submenu label={msg('Markup')}>
-              {markupGroups().map((group) => (
-                <Submenu key={group.label} label={group.label}>
-                  {group.tools.map((tool) => (
-                    <Cmd key={tool} id={`tool.${tool}`} />
-                  ))}
-                </Submenu>
-              ))}
-            </Submenu>
-            <Submenu label={msg('Stamp')}>
-              {stamps.map((s) => (
-                <Item key={s.id} label={s.name} disabled={!commands.get('tool.stamp')?.enabled} onClick={run(() => on.placeStamp(s.id))} />
-              ))}
-              <Sep />
-              <Cmd id="tools.stamps" />
-              <Cmd id="tools.exportStamps" />
-            </Submenu>
-            <Submenu label={msg('Measure')}>
-              {MEASURE_TOOLS.map(({ tool }) => (
-                <Cmd key={tool} id={`tool.${tool}`} />
-              ))}
-            </Submenu>
-            <Submenu label={msg('Takeoff')}>
-              <Cmd id="tools.assemblies" />
-              <Cmd id="tools.quantities" />
-              <Cmd id="tools.takeoffReview" />
-              <Cmd id="takeoff.items" />
-              <Cmd id="takeoff.productLists" />
-              <Cmd id="takeoff.templates" />
-              <Cmd id="takeoff.saveTemplate" />
-              <Cmd id="tools.library" />
-              <Cmd id="tool.cutout" />
-              <Cmd id="takeoff.manual" />
-              <Cmd id="takeoff.reports" />
-              <Cmd id="takeoff.syncExcel" />
-              <Cmd id="takeoff.definePortal" />
-              <Cmd id="takeoff.portals" />
-              <Cmd id="takeoff.breakPortalLink" />
-              <Cmd id="takeoff.hip" />
-              <Cmd id="takeoff.valley" />
-            </Submenu>
-            <Cmd id="tools.lineStyles" />
-            <Cmd id="tools.sketchToScale" />
-            <Cmd id="tools.scripts" />
-            <Submenu label={msg('Capture')}>
-              <Cmd id="capture.addPhotos" />
-              <Cmd id="capture.takePhoto" />
-              <Cmd id="capture.viewPhotos" />
-            </Submenu>
-            <Submenu label={msg('Sign & Certify')}>
-              <Cmd id="tools.sign" />
-              <Cmd id="tools.digitalIds" />
-            </Submenu>
-            <Submenu label={msg('Markups List')}>
-              <Cmd id="tools.columns" label={msg('Columns & Statuses…')} />
-              <Cmd id="file.exportSummary" label={msg('Summary…')} />
-            </Submenu>
-            <Submenu label={msg('Form')}>
-              <Cmd id="tools.formField" label={msg('Draw Field')} />
-              <Cmd id="tools.autoFields" />
-              <Cmd id="tools.forms" label={msg('Forms Panel')} />
-            </Submenu>
-            <Submenu label={msg('Redaction')}>
-              <Cmd id="tool.redaction" label={msg('Mark for Redaction')} />
-              <Cmd id="tools.applyRedactions" />
-              <Cmd id="tools.bulkRedact" />
-            </Submenu>
-            <Cmd id="tool.hyperlink" />
-            <Cmd id="tool.attachment" />
-            <Cmd id="tools.sound" />
-            <Cmd id="tools.video" />
-            <Submenu label={msg('Eraser')}>
-              <Cmd id="tool.eraser" label={msg('Eraser')} />
-              <Cmd id="tools.eraserSmall" label={msg('Small')} />
-              <Cmd id="tools.eraserMedium" label={msg('Medium')} />
-              <Cmd id="tools.eraserLarge" label={msg('Large')} />
-              <Cmd id="tools.eraserWhole" />
-            </Submenu>
-            <Submenu label={msg('Toolbars')}>
-              <Cmd id="window.toolbar" />
-              <Sep />
-              <Cmd id="window.ribbon" />
-              <Cmd id="window.ribbonTabs" />
-              <Cmd id="window.simplifiedToolbar" />
-            </Submenu>
-            <Cmd id="view.reuse" label={msg('Reuse')} />
-          </>
-        );
-      case 'window':
-        return (
-          <>
-            <Cmd id="window.toolbar" />
-            <Submenu label={msg('Toolbar Display')}>
-              <Cmd id="window.ribbon" label={msg('Ribbon: Tabs and Commands')} />
-              <Cmd id="window.ribbonTabs" label={msg('Ribbon: Tabs Only')} />
-              <Cmd id="window.simplifiedToolbar" />
-              <Sep />
-              <Cmd id="window.collapseRibbon" />
-            </Submenu>
-            <Cmd id="window.leftPanel" />
-            <Cmd id="window.rightPanel" />
-            <Cmd id="window.bottomPanel" />
-            <Cmd id="window.panels" />
-            <Cmd id="window.resetLayout" />
-            <Cmd id="window.customizeToolbars" />
-            <Cmd id="window.quickAccess" />
-            <Sep />
-            <Submenu label={msg('Panels')}>
-              <Cmd id="window.files" />
-              {commands.get('window.model3d')?.enabled ? (
-                <>
-                  <Sep />
-                  <Cmd id="window.model3d" />
-                  <Cmd id="window.model3dViews" />
-                  <Cmd id="window.model3dSets" />
-                  <Cmd id="window.model3dIssues" />
-                  <Cmd id="window.model3dSheets" />
-                  <Cmd id="window.model3dReview" />
-                  <Sep />
-                  <Cmd id="window.model3dProps" />
-                  <Cmd id="window.model3dDisplay" />
-                </>
-              ) : (
-                <>
-                  <Cmd id="window.pages" />
-                  <Cmd id="window.bookmarks" />
-                  <Cmd id="window.toolchest" />
-                  <Cmd id="window.properties" />
-                  <Cmd id="window.modify" />
-                  <Cmd id="window.layers" />
-                  <Cmd id="window.measurements" />
-                  <Cmd id="window.spaces" />
-                  <Cmd id="window.signatures" />
-                  <Cmd id="window.search" />
-                  <Cmd id="window.forms" />
-                  <Cmd id="window.sets" />
-                  <Cmd id="window.sessions" />
-                  <Cmd id="window.markups" />
-                  <Cmd id="window.links" />
-                </>
-              )}
-            </Submenu>
-          </>
-        );
-      case 'help':
-        return (
-          <>
-            <Cmd id="help.commands" />
-            <Cmd id="help.docs" />
-            <Cmd id="help.community" />
-            <Cmd id="help.updates" />
-            {!desktop() && <Cmd id="help.install" />}
-            <Cmd id="help.support" />
-            <Cmd id="help.suggest" />
-            <Cmd id="help.sponsor" />
-            <Cmd id="help.logs" />
-            <Sep />
-            <Cmd id="help.home" />
-            <Cmd id="help.downloads" />
-            <Cmd id="help.whatsNew" />
-            <Cmd id="file.shortcuts" label={msg('Keyboard Shortcuts Guide')} />
-          </>
-        );
-    }
-  };
+          );
+      }
+    });
+
+  const menu = (id: MenuId): ReactNode => entries(menuEntries(id, context));
 
   const feedbackEl = (
     <div className={`menu feedback-menu${feedbackOpen ? ' open' : ''}`} ref={feedback}>
