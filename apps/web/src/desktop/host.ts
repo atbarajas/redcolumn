@@ -99,6 +99,20 @@ export interface PrintJobSettings {
   duplex?: 'one-sided' | 'long-edge' | 'short-edge';
 }
 
+export type NativeTextAction = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll';
+
+/** Matches MenuNode in apps/desktop/src/appMenu.ts, which checks it. */
+export type NativeMenuNode =
+  | { type: 'separator' }
+  | { type: 'item'; key: string; label: string; enabled: boolean; checked?: boolean; shortcuts?: readonly string[]; text?: NativeTextAction }
+  | { type: 'submenu'; label: string; items: NativeMenuNode[] };
+
+export interface NativeMenu {
+  id: string;
+  label: string;
+  items: NativeMenuNode[];
+}
+
 export interface RedcolumnDesktop {
   isDesktop: true;
   /** OS platform reported by Electron (`win32`, `darwin`, `linux`, …). */
@@ -195,6 +209,15 @@ export interface RedcolumnDesktop {
   setInterfaceStrings?(strings: Record<string, string>): void;
   /** The hot folder's settle time and extra poll interval, in seconds (Preferences › Import/Export › Hot Folder). */
   setHotFolderTiming?(timing: { settleSeconds: number; pollSeconds: number }): void;
+  /** The macOS menu bar (desktop/nativeMenu.ts). Absent on Windows and Linux, and in desktop apps from before it. */
+  menu?: {
+    /** Shows these menus, replacing this window's last ones. */
+    set(menus: NativeMenu[]): void;
+    /** An item was chosen; `key` is one the page sent. */
+    onChosen(cb: (key: string) => void): () => void;
+    /** Does an Edit command on the text field that has the focus. */
+    editText(action: NativeTextAction): void;
+  };
   /** Colour of the title-bar buttons' symbols (Windows), so they contrast with the active theme. */
   setTitleBarSymbols?(color: string): void;
   /** Experimental (read through desktop/embedHost.ts, only with its setting on; asked on every render, so it must be quick): refuses a command an embedding host cannot allow (one that rewrites a document its own records are linked to); null leaves the command as it was. */

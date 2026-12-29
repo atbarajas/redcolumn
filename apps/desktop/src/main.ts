@@ -1,6 +1,6 @@
 import { setStrings, t } from './i18n';
 import { randomUUID } from 'node:crypto';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, net, safeStorage, screen, session, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, safeStorage, screen, session, shell, utilityProcess } from 'electron';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -34,6 +34,7 @@ import { pkiRequest } from './pki';
 import { TokenClient } from './token-ipc';
 import { addImagePage, beginImagePrint, cancelImagePrint, finishImagePrint, listPrinters, printBytes, printPdfDirect, printerProperties } from './print';
 import { registerAppProtocol } from './protocol';
+import { AppMenu, checkMenus, isTextAction, type PageMenu } from './appMenu';
 import { harden, installMenu, installPermissions } from './security';
 import { DesktopServers } from './servers';
 import { isSmokeRun, lockHeldMessage, smokeUserData } from './smoke';
@@ -130,8 +131,30 @@ interface WindowState {
   /** The page dealt with its unsaved changes, so the next close goes ahead. */
   confirmed: boolean;
   launches: LaunchQueue;
+  /** macOS: the menus the page last sent. */
+  menus?: PageMenu[];
 }
 const windows = new Map<Electron.WebContents, WindowState>();
+/** The macOS menu bar; null on Windows and Linux, which have none. */
+let appMenu: AppMenu | null = null;
+/** Choosing a menu item sends its key to the window in front, if that is one of the app's own. */
+function createAppMenu() {
+  return new AppMenu({
+    install: (template) => {
+      const menu = Menu.buildFromTemplate(template);
+      Menu.setApplicationMenu(menu);
+      return menu;
+    },
+    reset: installMenu,
+    send: (key) => {
+      const front = BrowserWindow.getFocusedWindow();
+      if (!front || !windows.has(front.webContents)) return false;
+      front.webContents.send('menu:chosen', key);
+      return true;
+    },
+    toFirstResponder: (selector) => Menu.sendActionToFirstResponder(selector),
+  });
+}
 const anyUnsaved = () => [...windows.values()].some((w) => w.unsaved);
 /** A quit is under way, so confirming the close quits rather than only closing the window. */
 let quitting = false;
@@ -205,6 +228,7 @@ async function start(policyLoad: Promise<ManagedPolicy>) {
   // registers: a development or test run must not take the links over.
   if (app.isPackaged && !smoke && process.env.RECOLUMN_E2E !== '1') app.setAsDefaultProtocolClient(LINK_SCHEME);
   installMenu();
+  if (process.platform === 'darwin') appMenu = createAppMenu();
   installPermissions(session.defaultSession);
   const allowFile = path.join(app.getPath('userData'), 'path-allowlist.json');
   await restoreAllowlist(allowlist, allowFile);
@@ -226,7 +250,7 @@ async function start(policyLoad: Promise<ManagedPolicy>) {
   const auth = new DesktopAuth(app.getPath('userData'));
 
   ipcMain.on('desktop:info', (event) => {
-    event.returnValue = { nativeFiles: NATIVE_OPEN_SAVE, printMode: PRINT_MODE, policy, systemLocale: app.getSystemLocale() };
+    event.returnValue = { nativeFiles: NATIVE_OPEN_SAVE, printMode: PRINT_MODE, policy, systemLocale: app.getSystemLocale(), nativeMenu: process.platform === 'darwin' };
   });
   await restoreLastDir(path.join(app.getPath('userData'), 'last-dir.json'));
   windowStateStore = new WindowStateStore(path.join(app.getPath('userData'), 'window-state.json'));
@@ -705,6 +729,19 @@ async function start(policyLoad: Promise<ManagedPolicy>) {
     if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return;
     if (process.platform === 'win32') state.win.setTitleBarOverlay({ color: '#00000000', symbolColor: color, height: 36 });
   });
+  // macOS: the page's menus, shown in the menu bar while its window is in front (appMenu.ts).
+  ipcMain.on('menu:set', (event, menus) => {
+    const state = windows.get(event.sender);
+    if (!state || !fromApp(event)) return;
+    const checked = checkMenus(menus);
+    if (!checked) return;
+    state.menus = checked;
+    if (state.win === mainWindow) appMenu?.show(checked);
+  });
+  ipcMain.on('menu:edit-text', (event, action) => {
+    if (!windows.has(event.sender) || !fromApp(event) || !isTextAction(action)) return;
+    event.sender[action]();
+  });
   ipcMain.on('window:close', (event) => {
     const state = windows.get(event.sender);
     if (!state || !fromApp(event)) return;
@@ -839,7 +876,10 @@ function createWindow(child?: { x: number; y: number; open: LaunchItem }) {
   win.on('move', noteBounds);
   win.on('maximize', noteBounds);
   win.on('unmaximize', noteBounds);
-  win.on('focus', () => (mainWindow = win));
+  win.on('focus', () => {
+    mainWindow = win;
+    appMenu?.show(state.menus);
+  });
   if (process.platform === 'darwin') {
     // Full screen hides the traffic lights, so the page drops the space it keeps for them.
     const sendFullScreen = () => {
@@ -877,6 +917,7 @@ function createWindow(child?: { x: number; y: number; open: LaunchItem }) {
     windows.delete(contents);
     joinPages?.closed(contents);
     if (mainWindow === win) mainWindow = [...windows.values()].find((w) => !w.win.isDestroyed())?.win ?? null;
+    appMenu?.show(mainWindow ? windows.get(mainWindow.webContents)?.menus : undefined);
   });
   if (isDev()) void win.loadURL(DEV_ORIGIN);
   else void win.loadURL('app://redcolumn/index.html');

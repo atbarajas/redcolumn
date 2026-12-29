@@ -24,7 +24,8 @@ function isReload(input: Input): boolean {
 
 /**
  * Windows and Linux get no application menu: its accelerators (reload, close, devtools)
- * fire before the page. macOS keeps the app menu and Edit roles, without reload or close.
+ * fire before the page. macOS keeps the app menu and Edit roles, without reload or close,
+ * until a window sends its own menus (appMenu.ts), and again once no window is left.
  */
 export function installMenu() {
   if (process.platform === 'darwin') {

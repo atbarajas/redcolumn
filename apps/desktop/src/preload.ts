@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 import type { ManagedPolicy } from './policy';
 
-const info = ipcRenderer.sendSync('desktop:info') as { nativeFiles: boolean; printMode: 'viewer' | 'verb' | 'images'; policy: ManagedPolicy; systemLocale: string };
+const info = ipcRenderer.sendSync('desktop:info') as { nativeFiles: boolean; printMode: 'viewer' | 'verb' | 'images'; policy: ManagedPolicy; systemLocale: string; nativeMenu: boolean };
 
 function unsubscribe(channel: string, listener: (...args: unknown[]) => void) {
   ipcRenderer.removeListener(channel, listener);
@@ -183,6 +183,20 @@ contextBridge.exposeInMainWorld('redcolumn', {
   setInterfaceStrings: (strings: Record<string, string>) => ipcRenderer.send('ui:strings', strings),
   // The hot folder's timing from Preferences (seconds); the main process keeps it within bounds.
   setHotFolderTiming: (timing: { settleSeconds: number; pollSeconds: number }) => ipcRenderer.send('hotFolder:timing', { settleSeconds: Number(timing?.settleSeconds), pollSeconds: Number(timing?.pollSeconds) }),
+  // The macOS menu bar. The page sends labels and keys; choosing an item sends its key back.
+  ...(info.nativeMenu
+    ? {
+        menu: {
+          set: (menus: unknown) => ipcRenderer.send('menu:set', menus),
+          onChosen(cb: (key: string) => void) {
+            const listener = (_event: unknown, key: string) => cb(key);
+            ipcRenderer.on('menu:chosen', listener);
+            return () => unsubscribe('menu:chosen', listener as (...args: unknown[]) => void);
+          },
+          editText: (action: string) => ipcRenderer.send('menu:edit-text', action),
+        },
+      }
+    : {}),
   setTitleBarSymbols: (color: string) => ipcRenderer.send('window:theme-symbols', color),
   onCloseRequest(cb: () => void) {
     const listener = () => cb();

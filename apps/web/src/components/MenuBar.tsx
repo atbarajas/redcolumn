@@ -3,6 +3,7 @@ import { msg } from '@nb/i18n';
 import type { Command } from '../commands/appCommands';
 import { shortcutLabel } from '../commands/shortcuts';
 import { desktop, type UpdateState } from '../desktop/host';
+import { useNativeMenu } from '../desktop/nativeMenu';
 import { isStandalone } from '../offline/install';
 import { MEASURE_TOOLS } from './ToolBar';
 import { menuEntries, menus, type MenuContext, type MenuEntry, type MenuId } from './menuModel';
@@ -284,6 +285,7 @@ export function MenuBar({ quickAccess, commands, author, onAuthorChange, recents
   };
 
   const context: MenuContext = { commands, recents, profiles, activeProfileId, stamps, measureTools: MEASURE_TOOLS.map((t) => t.tool), inDesktop: !!desktop(), on };
+  useNativeMenu(context);
 
   const entries = (list: MenuEntry[]): ReactNode =>
     list.map((e, i) => {
