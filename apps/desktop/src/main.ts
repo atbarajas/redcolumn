@@ -35,7 +35,7 @@ import { TokenClient } from './token-ipc';
 import { addImagePage, beginImagePrint, cancelImagePrint, finishImagePrint, listPrinters, printBytes, printPdfDirect, printerProperties } from './print';
 import { registerAppProtocol } from './protocol';
 import { AppMenu, checkMenus, isTextAction, type PageMenu, type TextAction } from './appMenu';
-import { harden, installMenu, installPermissions } from './security';
+import { harden, installMenu, installPermissions, isPopOut } from './security';
 import { DesktopServers } from './servers';
 import { isSmokeRun, lockHeldMessage, smokeUserData } from './smoke';
 import { checkHotFolderTiming, HotFolder } from './hot-folder';
@@ -134,12 +134,16 @@ interface WindowState {
   /** macOS: the menus the page last sent. */
   menus?: PageMenu[];
   /** macOS: the Edit command just chosen in the menu bar, which the page may do once on a text field. */
-  textChoice?: { action: TextAction; until: number };
+  textChoice?: { action: TextAction; until: number; on: Electron.WebContents };
 }
 const windows = new Map<Electron.WebContents, WindowState>();
 /** The macOS menu bar; null on Windows and Linux, which have none. */
 let appMenu: AppMenu | null = null;
-/** Choosing a menu item sends its key to the window in front, if that is one of the app's own. */
+/** The app window whose menus the macOS menu bar shows: the one in front, or the one whose pop-out is. */
+let menuWindow: BrowserWindow | null = null;
+/** Panels and documents popped out into windows of their own, and the app page that draws each. */
+const popOuts = new Map<Electron.WebContents, Electron.WebContents>();
+/** Choosing a menu item sends its key to the page of the window in front, if that is one of the app's own. */
 function createAppMenu() {
   const minimized = () => !BrowserWindow.getFocusedWindow() && !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized();
   return new AppMenu({
@@ -160,10 +164,11 @@ function createAppMenu() {
         front.restore();
         front.focus();
       }
-      const state = front && windows.get(front.webContents);
+      const page = front && (popOuts.get(front.webContents) ?? front.webContents);
+      const state = page && windows.get(page);
       if (!front || !state) return false;
-      state.textChoice = text && { action: text, until: Date.now() + 1000 };
-      front.webContents.send('menu:chosen', key);
+      state.textChoice = text && { action: text, until: Date.now() + 1000, on: front.webContents };
+      page.send('menu:chosen', key);
       return true;
     },
     toFirstResponder: (selector) => Menu.sendActionToFirstResponder(selector),
@@ -750,7 +755,7 @@ async function start(policyLoad: Promise<ManagedPolicy>) {
     const checked = checkMenus(menus);
     if (!checked) return;
     state.menus = checked;
-    if (state.win === mainWindow) appMenu?.show(checked);
+    if (state.win === (menuWindow ?? mainWindow)) appMenu?.show(checked);
   });
   // Only the Edit command the person just chose, once: a page cannot use the clipboard by itself this way.
   if (process.platform === 'darwin') ipcMain.on('menu:edit-text', (event, action) => {
@@ -759,7 +764,7 @@ async function start(policyLoad: Promise<ManagedPolicy>) {
     const choice = state.textChoice;
     state.textChoice = undefined;
     if (!isTextAction(action) || action === 'paste' || choice?.action !== action || Date.now() > choice.until) return;
-    event.sender[action]();
+    if (!choice.on.isDestroyed()) choice.on[action]();
   });
   ipcMain.on('window:close', (event) => {
     const state = windows.get(event.sender);
@@ -895,11 +900,24 @@ function createWindow(child?: { x: number; y: number; open: LaunchItem }) {
   win.on('move', noteBounds);
   win.on('maximize', noteBounds);
   win.on('unmaximize', noteBounds);
-  win.on('focus', () => {
-    mainWindow = win;
+  const showMenus = () => {
+    menuWindow = win;
     // A new window has sent none yet: the last window's stay until it does.
     if (state.menus) appMenu?.show(state.menus);
+  };
+  win.on('focus', () => {
+    mainWindow = win;
+    showMenus();
   });
+  if (process.platform === 'darwin')
+    contents.on('did-create-window', (child, { frameName }) => {
+      // Not help windows or previews, which are pages of their own (security.ts names the pop-outs).
+      if (!isPopOut(frameName)) return;
+      const popOut = child.webContents;
+      popOuts.set(popOut, contents);
+      child.on('focus', showMenus);
+      child.on('closed', () => popOuts.delete(popOut));
+    });
   if (process.platform === 'darwin') {
     // Full screen hides the traffic lights, so the page drops the space it keeps for them.
     const sendFullScreen = () => {
@@ -937,7 +955,8 @@ function createWindow(child?: { x: number; y: number; open: LaunchItem }) {
     windows.delete(contents);
     joinPages?.closed(contents);
     if (mainWindow === win) mainWindow = [...windows.values()].find((w) => !w.win.isDestroyed())?.win ?? null;
-    appMenu?.show(mainWindow && !mainWindow.isDestroyed() ? windows.get(mainWindow.webContents)?.menus : undefined);
+    if (menuWindow === win) menuWindow = mainWindow;
+    appMenu?.show(menuWindow && !menuWindow.isDestroyed() ? windows.get(menuWindow.webContents)?.menus : undefined);
   });
   if (isDev()) void win.loadURL(DEV_ORIGIN);
   else void win.loadURL('app://redcolumn/index.html');

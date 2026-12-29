@@ -3,6 +3,7 @@ import type { Command } from '../commands/appCommands';
 import { keysFor, type KeyOverrides } from '../commands/keys';
 import { menuEntries, menus, type MenuContext, type MenuEntry } from '../components/menuModel';
 import { isTypingTarget } from '../viewer/hostWindow';
+import { focusedWindow, popOutWindows } from '../popOutWindows';
 import { profiles } from '../workspace/profiles';
 import { desktop, type NativeMenu, type NativeMenuNode, type NativeTextAction } from './host';
 
@@ -115,14 +116,16 @@ export function useNativeMenu(context: MenuContext) {
     const host = desktop()?.menu;
     if (!host) return;
     return host.onChosen((key) => {
-      const typing = isTypingTarget(document.activeElement);
+      const front = focusedWindow<Window>(window, popOutWindows);
+      const focused = front.document.activeElement;
+      const typing = isTypingTarget(focused);
       const run = nativeMenus(latest.current, {}, dialogOpen()).actions.get(key);
-      const route = routeChoice(key, { typing, runs: !!run, textSelected: !!window.getSelection()?.toString() });
+      const route = routeChoice(key, { typing, runs: !!run, textSelected: !!front.getSelection()?.toString() });
       if (route === 'text') return host.editText(TEXT_COMMANDS[key]!);
       if (route === 'none') return;
       // Clicking a menu in the window takes the focus from a text field, which keeps what was typed.
       // The menu bar does not, so do it here, and let the app take the text in before the command.
-      if (typing) (document.activeElement as HTMLElement).blur();
+      if (typing) (focused as HTMLElement).blur();
       setTimeout(() => nativeMenus(latest.current, {}, dialogOpen()).actions.get(key)?.());
     });
   }, []);

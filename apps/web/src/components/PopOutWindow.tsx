@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { popOutWindows } from '../popOutWindows';
 
 interface Props {
   /** Names the window, so the same panel always reuses its own window. */
@@ -41,10 +42,12 @@ export function PopOutWindow({ name, title, width = 900, height = 520, onClose, 
     root.id = 'root';
     win.document.body.appendChild(root);
     setTarget({ win, root });
+    popOutWindows.add(win);
     let done = false;
     const closed = () => {
       if (done) return;
       done = true;
+      popOutWindows.delete(win);
       onClose('closed');
     };
     // `pagehide` fires when the user closes the window; `beforeunload` here closes it with the app.
@@ -53,6 +56,7 @@ export function PopOutWindow({ name, title, width = 900, height = 520, onClose, 
     window.addEventListener('pagehide', closeWithApp);
     return () => {
       done = true;
+      popOutWindows.delete(win);
       win.removeEventListener('pagehide', closed);
       window.removeEventListener('pagehide', closeWithApp);
       win.close();
