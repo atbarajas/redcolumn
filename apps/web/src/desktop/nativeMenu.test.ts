@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { Command } from '../commands/appCommands.ts';
 import { menuEntries, menus, type MenuContext, type MenuEntry } from '../components/menuModel.ts';
 import type { NativeMenuNode } from './host.ts';
-import { nativeMenus } from './nativeMenu.ts';
+import { nativeMenus, routeChoice } from './nativeMenu.ts';
 
 const ran: string[] = [];
 const noop = () => {};
@@ -79,4 +79,23 @@ test('recent files, profiles and stamps run what the window’s menus run', () =
   for (const key of ['recent:r1', 'profile:p1', 'stamp:s1']) actions.get(key)!();
   assert.deepEqual(opened, ['r1', 'p1', 's1']);
   assert.equal(itemOf(ctx, 'profile:p1')!.checked, true);
+});
+
+test('a submenu with everything removed by policy is left out', () => {
+  const gone = { managed: true as const };
+  const ctx = context({ 'capture.addPhotos': gone, 'capture.takePhoto': gone, 'capture.viewPhotos': gone });
+  const tools = nativeMenus(ctx, {}, false).menus.find((m) => m.id === 'tools')!.items;
+  assert.equal(tools.some((n) => n.type === 'submenu' && n.label === 'Capture'), false);
+});
+
+test('choosing an item acts on text or on the drawing, whichever is in use', () => {
+  const on = { typing: false, runs: true, textSelected: false };
+  assert.equal(routeChoice('edit.cut', { ...on, typing: true }), 'text');
+  assert.equal(routeChoice('edit.cut', on), 'command');
+  // Text selected in a dialog, where the markup command is off.
+  assert.equal(routeChoice('edit.copy', { ...on, runs: false, textSelected: true }), 'text');
+  assert.equal(routeChoice('edit.copy', { ...on, textSelected: true }), 'command');
+  // Behind a dialog nothing runs, and the field keeps the focus.
+  assert.equal(routeChoice('file.save', { typing: true, runs: false, textSelected: false }), 'none');
+  assert.equal(routeChoice('file.save', { ...on, typing: true }), 'command');
 });

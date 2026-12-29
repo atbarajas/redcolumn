@@ -23,8 +23,10 @@ export function nativeMenus(context: MenuContext, overrides: KeyOverrides, block
     switch (e.type) {
       case 'separator':
         return [{ type: 'separator' }];
-      case 'submenu':
-        return [{ type: 'submenu', label: e.label, items: tidy(e.items.flatMap(node)) }];
+      case 'submenu': {
+        const items = tidy(e.items.flatMap(node));
+        return items.length ? [{ type: 'submenu', label: e.label, items }] : [];
+      }
       case 'author':
         // A menu bar has no text fields. Preferences has the author's name too.
         return [];
@@ -54,6 +56,17 @@ function tidy(nodes: NativeMenuNode[]): NativeMenuNode[] {
 /** A dialog is open: the menus in the window are behind it, so the menu bar's items wait too. */
 const dialogOpen = () => !!document.querySelector('.modal-backdrop');
 
+/**
+ * What choosing an item does: the text command where text has the focus or is selected, otherwise
+ * the app's command if it can run. Paste is never here: the menu does it itself (appMenu.ts).
+ */
+export function routeChoice(key: string, { typing, runs, textSelected }: { typing: boolean; runs: boolean; textSelected: boolean }): 'text' | 'command' | 'none' {
+  if (TEXT_COMMANDS[key] && typing) return 'text';
+  // Text selected in a dialog or a message, with no markup to copy instead.
+  if (key === 'edit.copy' && textSelected && !runs) return 'text';
+  return runs ? 'command' : 'none';
+}
+
 /** Keeps the macOS menu bar the same as the app's menus. Does nothing on Windows, Linux and the web. */
 export function useNativeMenu(context: MenuContext) {
   const latest = useRef(context);
@@ -61,7 +74,7 @@ export function useNativeMenu(context: MenuContext) {
   const sent = useRef('');
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  useEffect(() => {
+  const schedule = useRef(() => {
     const host = desktop()?.menu;
     if (!host || timer.current) return;
     // The app renders many times a second while drawing: send a few times a second, and only changes.
@@ -73,7 +86,22 @@ export function useNativeMenu(context: MenuContext) {
       sent.current = text;
       host.set(menus);
     }, 150);
-  });
+  }).current;
+
+  useEffect(schedule);
+
+  // A dialog a panel opens by itself does not render the menus again.
+  useEffect(() => {
+    if (!desktop()?.menu) return;
+    let was = dialogOpen();
+    const observer = new MutationObserver(() => {
+      if (dialogOpen() === was) return;
+      was = !was;
+      schedule();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [schedule]);
 
   useEffect(
     () => () => {
@@ -88,8 +116,10 @@ export function useNativeMenu(context: MenuContext) {
     if (!host) return;
     return host.onChosen((key) => {
       const typing = isTypingTarget(document.activeElement);
-      const text = TEXT_COMMANDS[key];
-      if (typing && text) return host.editText(text);
+      const run = nativeMenus(latest.current, {}, dialogOpen()).actions.get(key);
+      const route = routeChoice(key, { typing, runs: !!run, textSelected: !!window.getSelection()?.toString() });
+      if (route === 'text') return host.editText(TEXT_COMMANDS[key]!);
+      if (route === 'none') return;
       // Clicking a menu in the window takes the focus from a text field, which keeps what was typed.
       // The menu bar does not, so do it here, and let the app take the text in before the command.
       if (typing) (document.activeElement as HTMLElement).blur();

@@ -9,17 +9,19 @@ const page = (items: unknown[], id = 'file') => checkMenus([{ id, label: 'File',
 /** Stands in for Electron: keeps what was built, and says which window is in front. */
 function setup() {
   const log: string[] = [];
-  const state = { installs: 0, resets: 0, appInFront: true, template: [] as MenuItemConstructorOptions[] };
+  const state = { installs: 0, resets: 0, appInFront: true, minimized: false, open: () => {}, close: () => {}, template: [] as MenuItemConstructorOptions[] };
   const live = (list: MenuItemConstructorOptions[]): any[] => list.map((t) => ({ ...t, enabled: t.enabled ?? true, checked: t.checked ?? false, submenu: Array.isArray(t.submenu) ? { items: live(t.submenu) } : null }));
   let items: any[] = [];
   const menu = new AppMenu({
-    install: (template) => {
+    install: (template, onOpen, onClose) => {
+      Object.assign(state, { open: onOpen, close: onClose });
       state.installs++;
       state.template = template;
       items = live(template);
       return { items };
     },
     reset: () => void state.resets++,
+    minimized: () => state.minimized,
     send: (key) => state.appInFront && log.push(`send ${key}`) > 0,
     toFirstResponder: (selector) => void log.push(`responder ${selector}`),
   });
@@ -130,4 +132,69 @@ test('anything malformed from the page is refused whole', () => {
 test('fields the page adds are dropped, so it cannot set a role or a click', () => {
   const menus: PageMenu[] = page([item('a', { role: 'quit', click: 'x' })]);
   assert.deepEqual(Object.keys(menus[0]!.items[0]!).sort(), ['checked', 'enabled', 'key', 'label', 'shortcuts', 'text', 'type']);
+});
+
+test('an item that gains or loses its tick box is built again', () => {
+  const s = setup();
+  s.menu.show(page([item('a')]));
+  assert.equal(s.find('a').type, 'normal');
+  s.menu.show(page([item('a', { checked: true })]));
+  assert.equal(s.state.installs, 2);
+  assert.equal(s.find('a').type, 'checkbox');
+});
+
+test('while a menu is open its ticks change, but new items wait until it closes', async () => {
+  const s = setup();
+  s.menu.show(page([item('a', { checked: false })]));
+  s.state.open();
+  s.menu.show(page([item('a', { checked: true })]));
+  assert.equal(s.find('a').checked, true);
+  s.menu.show(page([item('a', { checked: true }), item('b')]));
+  s.menu.show(page([item('a', { checked: true }), item('c')]));
+  assert.equal(s.state.installs, 1);
+  s.state.close();
+  s.choose('a'); // The click arrives after the close.
+  assert.equal(s.state.installs, 1);
+  await new Promise((done) => setTimeout(done, 5));
+  assert.equal(s.state.installs, 2);
+  assert.ok(s.find('c'));
+  assert.deepEqual(s.log, ['send a']);
+});
+
+test('moving to the next menu along does not replace the menu bar', async () => {
+  const s = setup();
+  s.menu.show(page([item('a')]));
+  s.state.open();
+  s.menu.show(undefined);
+  s.state.close();
+  s.state.open();
+  await new Promise((done) => setTimeout(done, 5));
+  assert.equal(s.state.resets, 0);
+  s.state.close();
+  await new Promise((done) => setTimeout(done, 5));
+  assert.equal(s.state.resets, 1);
+});
+
+test('with the window minimized no page saw the shortcut, so it runs', () => {
+  const s = setup();
+  s.state.minimized = true;
+  s.menu.show(page([item('file.open', { shortcuts: ['Ctrl+O'] })]));
+  s.choose('file.open', true);
+  assert.deepEqual(s.log, ['send file.open']);
+});
+
+test('Help is macOS’s Help menu, which has its search', () => {
+  const s = setup();
+  s.menu.show(page([item('help.docs')], 'help'));
+  assert.deepEqual(s.titles(), ['appMenu', 'help']);
+});
+
+test('the limits on what a page may send', () => {
+  const menu = (extra: object) => [{ id: 'file', label: 'File', items: [item('a', extra)] }];
+  assert.ok(checkMenus(menu({ shortcuts: Array(20).fill('L') })));
+  assert.equal(checkMenus(menu({ shortcuts: Array(21).fill('L') })), null);
+  assert.equal(checkMenus(menu({ shortcuts: ['x'.repeat(51)] })), null);
+  assert.equal(checkMenus(Array.from({ length: 21 }, () => ({ id: 'a', label: 'a', items: [] }))), null);
+  assert.equal(checkMenus([{ id: 1, label: 'File', items: [] }]), null);
+  assert.equal(checkMenus([{ id: 'file', label: {}, items: [] }]), null);
 });

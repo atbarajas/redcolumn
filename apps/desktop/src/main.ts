@@ -34,7 +34,7 @@ import { pkiRequest } from './pki';
 import { TokenClient } from './token-ipc';
 import { addImagePage, beginImagePrint, cancelImagePrint, finishImagePrint, listPrinters, printBytes, printPdfDirect, printerProperties } from './print';
 import { registerAppProtocol } from './protocol';
-import { AppMenu, checkMenus, isTextAction, type PageMenu } from './appMenu';
+import { AppMenu, checkMenus, isTextAction, type PageMenu, type TextAction } from './appMenu';
 import { harden, installMenu, installPermissions } from './security';
 import { DesktopServers } from './servers';
 import { isSmokeRun, lockHeldMessage, smokeUserData } from './smoke';
@@ -133,22 +133,36 @@ interface WindowState {
   launches: LaunchQueue;
   /** macOS: the menus the page last sent. */
   menus?: PageMenu[];
+  /** macOS: the Edit command just chosen in the menu bar, which the page may do once on a text field. */
+  textChoice?: { action: TextAction; until: number };
 }
 const windows = new Map<Electron.WebContents, WindowState>();
 /** The macOS menu bar; null on Windows and Linux, which have none. */
 let appMenu: AppMenu | null = null;
 /** Choosing a menu item sends its key to the window in front, if that is one of the app's own. */
 function createAppMenu() {
+  const minimized = () => !BrowserWindow.getFocusedWindow() && !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized();
   return new AppMenu({
-    install: (template) => {
+    install: (template, onOpen, onClose) => {
       const menu = Menu.buildFromTemplate(template);
+      menu.on('menu-will-show', onOpen);
+      menu.on('menu-will-close', onClose);
       Menu.setApplicationMenu(menu);
       return menu;
     },
     reset: installMenu,
-    send: (key) => {
-      const front = BrowserWindow.getFocusedWindow();
-      if (!front || !windows.has(front.webContents)) return false;
+    minimized,
+    send: (key, text) => {
+      let front = BrowserWindow.getFocusedWindow();
+      // File › Open with the window in the Dock brings it back, as in other Mac apps.
+      if (!front && !text && minimized()) {
+        front = mainWindow!;
+        front.restore();
+        front.focus();
+      }
+      const state = front && windows.get(front.webContents);
+      if (!front || !state) return false;
+      state.textChoice = text && { action: text, until: Date.now() + 1000 };
       front.webContents.send('menu:chosen', key);
       return true;
     },
@@ -730,7 +744,7 @@ async function start(policyLoad: Promise<ManagedPolicy>) {
     if (process.platform === 'win32') state.win.setTitleBarOverlay({ color: '#00000000', symbolColor: color, height: 36 });
   });
   // macOS: the page's menus, shown in the menu bar while its window is in front (appMenu.ts).
-  ipcMain.on('menu:set', (event, menus) => {
+  if (process.platform === 'darwin') ipcMain.on('menu:set', (event, menus) => {
     const state = windows.get(event.sender);
     if (!state || !fromApp(event)) return;
     const checked = checkMenus(menus);
@@ -738,8 +752,13 @@ async function start(policyLoad: Promise<ManagedPolicy>) {
     state.menus = checked;
     if (state.win === mainWindow) appMenu?.show(checked);
   });
-  ipcMain.on('menu:edit-text', (event, action) => {
-    if (!windows.has(event.sender) || !fromApp(event) || !isTextAction(action)) return;
+  // Only the Edit command the person just chose, once: a page cannot use the clipboard by itself this way.
+  if (process.platform === 'darwin') ipcMain.on('menu:edit-text', (event, action) => {
+    const state = windows.get(event.sender);
+    if (!state || !fromApp(event)) return;
+    const choice = state.textChoice;
+    state.textChoice = undefined;
+    if (!isTextAction(action) || action === 'paste' || choice?.action !== action || Date.now() > choice.until) return;
     event.sender[action]();
   });
   ipcMain.on('window:close', (event) => {
@@ -878,7 +897,8 @@ function createWindow(child?: { x: number; y: number; open: LaunchItem }) {
   win.on('unmaximize', noteBounds);
   win.on('focus', () => {
     mainWindow = win;
-    appMenu?.show(state.menus);
+    // A new window has sent none yet: the last window's stay until it does.
+    if (state.menus) appMenu?.show(state.menus);
   });
   if (process.platform === 'darwin') {
     // Full screen hides the traffic lights, so the page drops the space it keeps for them.
@@ -917,7 +937,7 @@ function createWindow(child?: { x: number; y: number; open: LaunchItem }) {
     windows.delete(contents);
     joinPages?.closed(contents);
     if (mainWindow === win) mainWindow = [...windows.values()].find((w) => !w.win.isDestroyed())?.win ?? null;
-    appMenu?.show(mainWindow ? windows.get(mainWindow.webContents)?.menus : undefined);
+    appMenu?.show(mainWindow && !mainWindow.isDestroyed() ? windows.get(mainWindow.webContents)?.menus : undefined);
   });
   if (isDev()) void win.loadURL(DEV_ORIGIN);
   else void win.loadURL('app://redcolumn/index.html');

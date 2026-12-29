@@ -39,6 +39,7 @@ export interface PageMenu {
 const MAX_NODES = 3000;
 const MAX_DEPTH = 5;
 const MAX_TEXT = 500;
+const MAX_SHORTCUT = 50;
 
 /** The page's menus, checked and copied; null when anything in them is not as it should be. */
 export function checkMenus(value: unknown): PageMenu[] | null {
@@ -59,7 +60,7 @@ export function checkMenus(value: unknown): PageMenu[] | null {
         if (n.checked !== undefined && typeof n.checked !== 'boolean') return null;
         if (n.text !== undefined && !isTextAction(n.text)) return null;
         const shortcuts = n.shortcuts ?? [];
-        if (!Array.isArray(shortcuts) || shortcuts.length > 20 || !shortcuts.every(text)) return null;
+        if (!Array.isArray(shortcuts) || shortcuts.length > 20 || !shortcuts.every((s) => text(s) && s.length <= MAX_SHORTCUT)) return null;
         out.push({ type: 'item', key: n.key, label: n.label, enabled: n.enabled, checked: n.checked, shortcuts: [...shortcuts], text: n.text });
       } else return null;
     }
@@ -106,11 +107,13 @@ interface LiveItem {
 
 export interface AppMenuHost {
   /** Builds the menu and puts it in the menu bar. */
-  install: (template: MenuItemConstructorOptions[]) => { items: LiveItem[] };
+  install: (template: MenuItemConstructorOptions[], onOpen: () => void, onClose: () => void) => { items: LiveItem[] };
   /** Puts back the menu shown when no window has sent one. */
   reset: () => void;
-  /** Tells the app window in front that an item was chosen; false when another window is in front. */
-  send: (key: string) => boolean;
+  /** Tells the app window in front that an item was chosen; false when another window is in front. `text` is set for an Edit command. */
+  send: (key: string, text?: TextAction) => boolean;
+  /** The app's window is minimized, so no page can have seen a shortcut. */
+  minimized: () => boolean;
   /** Does a standard Edit action wherever the keyboard focus is (a text field, or a system dialog). */
   toFirstResponder: (selector: string) => void;
 }
@@ -123,6 +126,10 @@ export class AppMenu {
   private layout: string | null = null;
   private live: LiveItem[] = [];
   private states: { enabled: boolean; checked: boolean }[] = [];
+  /** A menu is open: replacing the menu bar now would close it under the pointer. */
+  private open = false;
+  /** What to show once the open menu has closed. */
+  private waiting: { menus: PageMenu[] | undefined } | null = null;
 
   constructor(host: AppMenuHost) {
     this.host = host;
@@ -133,11 +140,22 @@ export class AppMenu {
    * updated in place, and the menu is only built again when its items change.
    */
   show(menus: PageMenu[] | undefined) {
+    this.waiting = null;
     if (!menus?.length) {
+      if (this.open) {
+        this.waiting = { menus };
+        return;
+      }
       if (this.layout !== null) this.host.reset();
       this.layout = null;
       this.live = [];
       this.states = [];
+      return;
+    }
+    // Ticks and greying do not change the layout, but an item gaining or losing its tick box does.
+    const layout = JSON.stringify(menus, (name, v: unknown) => (name === 'enabled' ? undefined : name === 'checked' && v !== undefined ? true : v));
+    if (this.open && layout !== this.layout) {
+      this.waiting = { menus };
       return;
     }
     const states: { enabled: boolean; checked: boolean }[] = [];
@@ -160,9 +178,9 @@ export class AppMenu {
           click: (_item, _window, event: ElectronKeyboardEvent) => {
             // A tick item ticks itself when chosen; what the page says is what counts.
             this.apply();
-            if (event.triggeredByAccelerator) {
+            if (event.triggeredByAccelerator && (text || !this.host.minimized())) {
               if (text) this.host.toFirstResponder(text.selector);
-            } else if (!this.host.send(n.key) && text) this.host.toFirstResponder(text.selector);
+            } else if (!this.host.send(n.key, n.text) && text) this.host.toFirstResponder(text.selector);
           },
         };
       });
@@ -173,7 +191,6 @@ export class AppMenu {
       submenu: template(m.items),
     }));
     this.states = states;
-    const layout = JSON.stringify(menus, (name, v: unknown) => (name === 'enabled' ? undefined : name === 'checked' ? true : v));
     if (layout !== this.layout) {
       this.live = [];
       const collect = (items: LiveItem[]) => {
@@ -182,7 +199,16 @@ export class AppMenu {
           if (item.submenu) collect(item.submenu.items);
         }
       };
-      collect(this.host.install([{ role: 'appMenu' }, ...built]).items);
+      const onOpen = () => void (this.open = true);
+      const onClose = () => {
+        this.open = false;
+        // The chosen item's click comes after the close, and moving along the menu bar closes one
+        // menu to open the next: wait for both.
+        setTimeout(() => {
+          if (!this.open && this.waiting) this.show(this.waiting.menus);
+        });
+      };
+      collect(this.host.install([{ role: 'appMenu' }, ...built], onOpen, onClose).items);
       this.layout = layout;
     }
     this.apply();
