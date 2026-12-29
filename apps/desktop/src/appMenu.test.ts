@@ -33,7 +33,7 @@ function setup() {
     }
     return undefined;
   };
-  const choose = (label: string, byKey = false) => find(label).click(find(label), undefined, { triggeredByAccelerator: byKey });
+  const choose = (label: string, byKey = false) => find(label).click(find(label), undefined, { triggeredByAccelerator: byKey, metaKey: byKey });
   return { menu, state, log, find, choose, titles: () => items.map((i) => i.role ?? i.label) };
 }
 
@@ -204,4 +204,11 @@ test('an item is an Edit command by its key, whatever else the page says', () =>
   assert.equal(textOf('file.save', { text: 'paste' }), undefined);
   assert.equal(textOf('paste'), undefined);
   assert.equal(textOf('edit.constructor'), undefined);
+});
+
+test('an item chosen with Return, or from Help’s search, runs like a click', () => {
+  const s = setup();
+  s.menu.show(page([item('view.grid'), item('edit.copy')]));
+  for (const label of ['view.grid', 'edit.copy']) s.find(label).click(s.find(label), undefined, { triggeredByAccelerator: true, metaKey: false });
+  assert.deepEqual(s.log, ['send view.grid', 'send edit.copy']);
 });

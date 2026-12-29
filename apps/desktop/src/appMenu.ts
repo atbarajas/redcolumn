@@ -186,7 +186,10 @@ export class AppMenu {
           click: (_item, _window, event: ElectronKeyboardEvent) => {
             // A tick item ticks itself when chosen; what the page says is what counts.
             this.apply();
-            if (event.triggeredByAccelerator && (text || !this.host.minimized())) {
+            // Electron calls Return in an open menu, and a choice in Help's search, an accelerator too.
+            // Every shortcut shown has Cmd (acceleratorFor), and those have not.
+            const shortcut = event.triggeredByAccelerator && event.metaKey;
+            if (shortcut && (text || !this.host.minimized())) {
               if (text) this.host.toFirstResponder(text.selector);
             } else if (!this.host.send(n.key, n.text) && text) this.host.toFirstResponder(text.selector);
           },
