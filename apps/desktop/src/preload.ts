@@ -188,8 +188,8 @@ contextBridge.exposeInMainWorld('redcolumn', {
     ? {
         menu: {
           set: (menus: unknown) => ipcRenderer.send('menu:set', menus),
-          onChosen(cb: (key: string) => void) {
-            const listener = (_event: unknown, key: string) => cb(key);
+          onChosen(cb: (key: string, popOut?: string) => void) {
+            const listener = (_event: unknown, key: string, popOut?: string) => cb(key, popOut);
             ipcRenderer.on('menu:chosen', listener);
             return () => unsubscribe('menu:chosen', listener as (...args: unknown[]) => void);
           },

@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { focusedWindow } from './popOutWindows.ts';
+import { windowNamed } from './popOutWindows.ts';
 
-const win = (focused: boolean) => ({ document: { hasFocus: () => focused } });
-
-test('a pop-out counts only while it has the focus', () => {
-  const app = win(false);
-  const front = win(true);
-  assert.equal(focusedWindow(app, [win(false), front]), front);
-  assert.equal(focusedWindow(app, [win(false)]), app);
-  assert.equal(focusedWindow(app, []), app);
+test('a pop-out is found by its name, and never mistaken for the app’s window once closed', () => {
+  const app = { name: '' };
+  const markups = { name: 'redcolumn-markups' };
+  const view = { name: 'redcolumn-document-view' };
+  assert.equal(windowNamed(undefined, app, [markups, view]), app);
+  assert.equal(windowNamed('redcolumn-document-view', app, [markups, view]), view);
+  assert.equal(windowNamed('redcolumn-document-view', app, [markups]), undefined);
 });

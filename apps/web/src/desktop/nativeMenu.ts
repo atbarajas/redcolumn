@@ -3,11 +3,11 @@ import type { Command } from '../commands/appCommands';
 import { keysFor, type KeyOverrides } from '../commands/keys';
 import { menuEntries, menus, type MenuContext, type MenuEntry } from '../components/menuModel';
 import { isTypingTarget } from '../viewer/hostWindow';
-import { focusedWindow, popOutWindows } from '../popOutWindows';
+import { popOutWindows, windowNamed } from '../popOutWindows';
 import { profiles } from '../workspace/profiles';
 import { desktop, type NativeMenu, type NativeMenuNode, type NativeTextAction } from './host';
 
-/** Edit commands that act on a text field while one has the focus, and on markups otherwise. */
+/** Edit commands that act on a text field while one has the focus, and on markups otherwise. appMenu.ts knows them by the same ids. */
 const TEXT_COMMANDS: Readonly<Record<string, NativeTextAction>> = {
   'edit.undo': 'undo',
   'edit.redo': 'redo',
@@ -42,7 +42,7 @@ export function nativeMenus(context: MenuContext, overrides: KeyOverrides, block
         if (!c || c.managed) return [];
         const enabled = !blocked && c.enabled;
         if (enabled) actions.set(e.id, c.run);
-        return [{ type: 'item', key: e.id, label: e.label ?? c.label, enabled, checked: c.checked, shortcuts: keysFor(e.id, overrides), text: TEXT_COMMANDS[e.id] }];
+        return [{ type: 'item', key: e.id, label: e.label ?? c.label, enabled, checked: c.checked, shortcuts: keysFor(e.id, overrides) }];
       }
     }
   };
@@ -55,7 +55,7 @@ function tidy(nodes: NativeMenuNode[]): NativeMenuNode[] {
 }
 
 /** A dialog is open: the menus in the window are behind it, so the menu bar's items wait too. */
-const dialogOpen = () => !!document.querySelector('.modal-backdrop');
+const dialogOpen = () => document.getElementsByClassName('modal-backdrop').length > 0;
 
 /**
  * What choosing an item does: the text command where text has the focus or is selected, otherwise
@@ -115,8 +115,9 @@ export function useNativeMenu(context: MenuContext) {
   useEffect(() => {
     const host = desktop()?.menu;
     if (!host) return;
-    return host.onChosen((key) => {
-      const front = focusedWindow<Window>(window, popOutWindows);
+    return host.onChosen((key, popOut) => {
+      const front = windowNamed(popOut, window, popOutWindows);
+      if (!front) return;
       const focused = front.document.activeElement;
       const typing = isTypingTarget(focused);
       const run = nativeMenus(latest.current, {}, dialogOpen()).actions.get(key);

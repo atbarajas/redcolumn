@@ -141,11 +141,14 @@ const windows = new Map<Electron.WebContents, WindowState>();
 let appMenu: AppMenu | null = null;
 /** The app window whose menus the macOS menu bar shows: the one in front, or the one whose pop-out is. */
 let menuWindow: BrowserWindow | null = null;
-/** Panels and documents popped out into windows of their own, and the app page that draws each. */
-const popOuts = new Map<Electron.WebContents, Electron.WebContents>();
+/** Panels and documents popped out into windows of their own, the app page that draws each, and the name it gave it. */
+const popOuts = new Map<Electron.WebContents, { page: Electron.WebContents; name: string }>();
 /** Choosing a menu item sends its key to the page of the window in front, if that is one of the app's own. */
 function createAppMenu() {
-  const minimized = () => !BrowserWindow.getFocusedWindow() && !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized();
+  const minimizedWindow = () => {
+    const shown = menuWindow ?? mainWindow;
+    return !BrowserWindow.getFocusedWindow() && shown && !shown.isDestroyed() && shown.isMinimized() ? shown : null;
+  };
   return new AppMenu({
     install: (template, onOpen, onClose) => {
       const menu = Menu.buildFromTemplate(template);
@@ -155,20 +158,21 @@ function createAppMenu() {
       return menu;
     },
     reset: installMenu,
-    minimized,
+    minimized: () => minimizedWindow() !== null,
     send: (key, text) => {
       let front = BrowserWindow.getFocusedWindow();
       // File › Open with the window in the Dock brings it back, as in other Mac apps.
-      if (!front && !text && minimized()) {
-        front = mainWindow!;
-        front.restore();
-        front.focus();
+      if (!front && !text) {
+        front = minimizedWindow();
+        front?.restore();
+        front?.focus();
       }
-      const page = front && (popOuts.get(front.webContents) ?? front.webContents);
+      const popOut = front && popOuts.get(front.webContents);
+      const page = popOut?.page ?? front?.webContents;
       const state = page && windows.get(page);
       if (!front || !state) return false;
       state.textChoice = text && { action: text, until: Date.now() + 1000, on: front.webContents };
-      page.send('menu:chosen', key);
+      page.send('menu:chosen', key, popOut?.name);
       return true;
     },
     toFirstResponder: (selector) => Menu.sendActionToFirstResponder(selector),
@@ -901,6 +905,8 @@ function createWindow(child?: { x: number; y: number; open: LaunchItem }) {
   win.on('maximize', noteBounds);
   win.on('unmaximize', noteBounds);
   const showMenus = () => {
+    // A pop-out can come to the front for a moment while its own window is closing.
+    if (win.isDestroyed()) return;
     menuWindow = win;
     // A new window has sent none yet: the last window's stay until it does.
     if (state.menus) appMenu?.show(state.menus);
@@ -910,11 +916,11 @@ function createWindow(child?: { x: number; y: number; open: LaunchItem }) {
     showMenus();
   });
   if (process.platform === 'darwin')
-    contents.on('did-create-window', (child, { frameName }) => {
+    contents.on('did-create-window', (child, { frameName, url }) => {
       // Not help windows or previews, which are pages of their own (security.ts names the pop-outs).
-      if (!isPopOut(frameName)) return;
+      if (url !== 'about:blank' || !isPopOut(frameName)) return;
       const popOut = child.webContents;
-      popOuts.set(popOut, contents);
+      popOuts.set(popOut, { page: contents, name: frameName });
       child.on('focus', showMenus);
       child.on('closed', () => popOuts.delete(popOut));
     });
@@ -953,6 +959,7 @@ function createWindow(child?: { x: number; y: number; open: LaunchItem }) {
   });
   win.on('closed', () => {
     windows.delete(contents);
+    for (const [popOut, { page }] of popOuts) if (page === contents) popOuts.delete(popOut);
     joinPages?.closed(contents);
     if (mainWindow === win) mainWindow = [...windows.values()].find((w) => !w.win.isDestroyed())?.win ?? null;
     if (menuWindow === win) menuWindow = mainWindow;

@@ -34,7 +34,7 @@ test('the menu bar has the window’s menus, in the same order', () => {
 
 test('an item carries its command’s name, state and shortcuts, and runs it', () => {
   const ctx = context({ 'view.grid': { label: 'Grid', checked: true } });
-  assert.deepEqual(itemOf(ctx, 'view.grid'), { type: 'item', key: 'view.grid', label: 'Grid', enabled: true, checked: true, shortcuts: ['Shift+F9'], text: undefined });
+  assert.deepEqual(itemOf(ctx, 'view.grid'), { type: 'item', key: 'view.grid', label: 'Grid', enabled: true, checked: true, shortcuts: ['Shift+F9'] });
   nativeMenus(ctx, {}, false).actions.get('view.grid')!();
   assert.deepEqual(ran.splice(0), ['view.grid']);
 });

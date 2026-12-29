@@ -25,6 +25,15 @@ export function isTextAction(value: unknown): value is TextAction {
   return typeof value === 'string' && Object.hasOwn(TEXT_ACTIONS, value);
 }
 
+/**
+ * The Edit command a page's item stands for, from its key alone (`edit.copy`). The page has no say in
+ * it, so it cannot hide a paste behind an item of another name.
+ */
+function textActionOf(key: string): TextAction | undefined {
+  const action = key.startsWith('edit.') ? key.slice('edit.'.length) : '';
+  return isTextAction(action) ? action : undefined;
+}
+
 export type MenuNode =
   | { type: 'separator' }
   | { type: 'item'; key: string; label: string; enabled: boolean; checked?: boolean; shortcuts: string[]; text?: TextAction }
@@ -58,10 +67,9 @@ export function checkMenus(value: unknown): PageMenu[] | null {
         out.push({ type: 'submenu', label: n.label, items: children });
       } else if (n.type === 'item' && text(n.key) && text(n.label) && typeof n.enabled === 'boolean') {
         if (n.checked !== undefined && typeof n.checked !== 'boolean') return null;
-        if (n.text !== undefined && !isTextAction(n.text)) return null;
         const shortcuts = n.shortcuts ?? [];
         if (!Array.isArray(shortcuts) || shortcuts.length > 20 || !shortcuts.every((s) => text(s) && s.length <= MAX_SHORTCUT)) return null;
-        out.push({ type: 'item', key: n.key, label: n.label, enabled: n.enabled, checked: n.checked, shortcuts: [...shortcuts], text: n.text });
+        out.push({ type: 'item', key: n.key, label: n.label, enabled: n.enabled, checked: n.checked, shortcuts: [...shortcuts], text: textActionOf(n.key) });
       } else return null;
     }
     return out;

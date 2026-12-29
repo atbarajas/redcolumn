@@ -104,7 +104,7 @@ export type NativeTextAction = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'sel
 /** Matches MenuNode in apps/desktop/src/appMenu.ts, which checks it. */
 export type NativeMenuNode =
   | { type: 'separator' }
-  | { type: 'item'; key: string; label: string; enabled: boolean; checked?: boolean; shortcuts?: readonly string[]; text?: NativeTextAction }
+  | { type: 'item'; key: string; label: string; enabled: boolean; checked?: boolean; shortcuts?: readonly string[] }
   | { type: 'submenu'; label: string; items: NativeMenuNode[] };
 
 export interface NativeMenu {
@@ -213,8 +213,8 @@ export interface RedcolumnDesktop {
   menu?: {
     /** Shows these menus, replacing this window's last ones. */
     set(menus: NativeMenu[]): void;
-    /** An item was chosen; `key` is one the page sent. */
-    onChosen(cb: (key: string) => void): () => void;
+    /** An item was chosen; `key` is one the page sent, `popOut` the name of the pop-out in front, if one is. */
+    onChosen(cb: (key: string, popOut?: string) => void): () => void;
     /** Does an Edit command on the text field that has the focus. */
     editText(action: NativeTextAction): void;
   };

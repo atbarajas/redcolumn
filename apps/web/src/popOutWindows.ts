@@ -1,8 +1,8 @@
 /** The windows now open for popped-out panels and documents (components/PopOutWindow.tsx). */
 export const popOutWindows = new Set<Window>();
 
-/** Which of the app's windows has the keyboard focus: a pop-out, or else the app's own. */
-export function focusedWindow<W extends { document: { hasFocus(): boolean } }>(app: W, popOuts: Iterable<W>): W {
-  for (const win of popOuts) if (win.document.hasFocus()) return win;
-  return app;
+/** The pop-out of that name, or the app's own window when no name is given; undefined once it has closed. */
+export function windowNamed<W extends { name: string }>(name: string | undefined, app: W, popOuts: Iterable<W>): W | undefined {
+  if (name === undefined) return app;
+  return [...popOuts].find((win) => win.name === name);
 }

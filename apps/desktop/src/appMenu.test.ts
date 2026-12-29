@@ -56,7 +56,7 @@ test('a shortcut the page declined does not run the command after all', () => {
 
 test('Edit commands reach text fields and system dialogs, even while no markup is selected', () => {
   const s = setup();
-  s.menu.show(page([item('edit.copy', { enabled: false, text: 'copy' }), item('edit.paste', { text: 'paste' })]));
+  s.menu.show(page([item('edit.copy', { enabled: false }), item('edit.paste')]));
   assert.equal(s.find('edit.copy').enabled, true);
   assert.equal(s.find('edit.paste').role, 'paste');
   s.choose('edit.copy', true);
@@ -119,7 +119,6 @@ test('anything malformed from the page is refused whole', () => {
     [{ id: 'file', label: 'File' }],
     [{ id: 'file', label: 'File', items: [{ type: 'role', role: 'quit' }] }],
     [{ id: 'file', label: 'File', items: [item('a', { enabled: 'yes' })] }],
-    [{ id: 'file', label: 'File', items: [item('a', { text: 'constructor' })] }],
     [{ id: 'file', label: 'File', items: [item('a', { label: 'x'.repeat(501) })] }],
     [{ id: 'file', label: 'File', items: Array.from({ length: 3001 }, () => item('a')) }],
   ];
@@ -197,4 +196,12 @@ test('the limits on what a page may send', () => {
   assert.equal(checkMenus(Array.from({ length: 21 }, () => ({ id: 'a', label: 'a', items: [] }))), null);
   assert.equal(checkMenus([{ id: 1, label: 'File', items: [] }]), null);
   assert.equal(checkMenus([{ id: 'file', label: {}, items: [] }]), null);
+});
+
+test('an item is an Edit command by its key, whatever else the page says', () => {
+  const textOf = (key: string, extra = {}) => (page([item(key, extra)])[0]!.items[0] as { text?: string }).text;
+  assert.equal(textOf('edit.selectAll'), 'selectAll');
+  assert.equal(textOf('file.save', { text: 'paste' }), undefined);
+  assert.equal(textOf('paste'), undefined);
+  assert.equal(textOf('edit.constructor'), undefined);
 });
